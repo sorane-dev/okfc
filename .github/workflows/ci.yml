@@ -16,7 +16,16 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - run: rustup toolchain install 1.96.0 --profile minimal --component rustfmt --component clippy
+      - uses: taiki-e/install-action@b36b4e6350e00acc48a8ae693c5e5a637a0b4786 # v2.91.11
+        if: matrix.os == 'ubuntu-latest'
+        with:
+          tool: cargo-deny
+      - name: Supply-chain and license policy check
+        if: matrix.os == 'ubuntu-latest'
+        run: cargo deny check
       - run: cargo +1.96.0 fmt --check
       - run: cargo +1.96.0 clippy --locked --all-targets --all-features -- -D warnings
       - run: cargo +1.96.0 test --locked --all-features
