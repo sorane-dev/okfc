@@ -1,3 +1,6 @@
+#![forbid(unsafe_code)]
+#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
+
 use std::io::{self, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -75,6 +78,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                     kind: kind.as_deref(),
                     tag: tag.as_deref(),
                     include_deprecated,
+                    ..SearchOptions::default()
                 },
             )?;
             print_json(&hits)?;

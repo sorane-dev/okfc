@@ -127,3 +127,152 @@ fn rejects_missing_invalid_and_future_format() {
         Err(Error::Missing("okfc_meta"))
     ));
 }
+
+#[test]
+fn enforces_query_id_filter_and_path_bounds() {
+    let (directory, path) = fixture(1);
+    let bundle = Bundle::open(&path).unwrap();
+    let opts = SearchOptions::default();
+
+    let long_query = "a".repeat(sorane_okfc::MAX_QUERY_BYTES + 1);
+    assert!(matches!(
+        bundle.search(&long_query, &opts),
+        Err(Error::QueryTooLong { .. })
+    ));
+    let many_terms = (0..=sorane_okfc::MAX_QUERY_TERMS)
+        .map(|i| format!("t{i}"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(matches!(
+        bundle.search(&many_terms, &opts),
+        Err(Error::TooManyQueryTerms { .. })
+    ));
+    assert!(matches!(
+        bundle.search("abc\0def", &opts),
+        Err(Error::InvalidInput(_))
+    ));
+    let long_filter = "k".repeat(sorane_okfc::MAX_FILTER_BYTES + 1);
+    assert!(matches!(
+        bundle.search(
+            "異体字",
+            &SearchOptions {
+                kind: Some(&long_filter),
+                ..SearchOptions::default()
+            }
+        ),
+        Err(Error::InvalidInput(_))
+    ));
+    assert!(matches!(
+        bundle.concept(&"x".repeat(sorane_okfc::MAX_ID_BYTES + 1)),
+        Err(Error::InvalidInput(_))
+    ));
+    assert!(matches!(bundle.concept(""), Err(Error::InvalidInput(_))));
+    assert!(matches!(
+        bundle.concept("faq\0bad"),
+        Err(Error::InvalidInput(_))
+    ));
+
+    // Directory path rejected as non-regular file.
+    assert!(matches!(
+        Bundle::open(directory.path()),
+        Err(Error::PathRejected(_))
+    ));
+
+    // Path confinement allows valid relative path and rejects traversal / absolute / symlink escape.
+    assert!(Bundle::open_confined(directory.path(), "knowledge.okfc").is_ok());
+    assert!(matches!(
+        Bundle::open_confined(directory.path(), "../escape.okfc"),
+        Err(Error::PathRejected(_))
+    ));
+    assert!(matches!(
+        Bundle::open_confined(directory.path(), &path),
+        Err(Error::PathRejected(_))
+    ));
+    #[cfg(unix)]
+    {
+        let outside = tempfile::tempdir().unwrap();
+        let outside_file = outside.path().join("outside.okfc");
+        fs::copy(&path, &outside_file).unwrap();
+        let link = directory.path().join("escape.okfc");
+        std::os::unix::fs::symlink(&outside_file, &link).unwrap();
+        assert!(matches!(
+            Bundle::open_confined(directory.path(), "escape.okfc"),
+            Err(Error::PathRejected(_))
+        ));
+    }
+
+    // Corrupted SQLite bytes never panic.
+    let corrupt = directory.path().join("corrupt.okfc");
+    fs::write(&corrupt, b"SQLite format 3\0not-a-valid-db-payload").unwrap();
+    assert!(Bundle::open(&corrupt).is_err());
+}
+
+#[test]
+fn strict_public_policy_fails_closed_and_scrubs_internal_and_redacted_text() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("classified.okfc");
+    let db = Connection::open(&path).unwrap();
+    db.execute_batch(
+        "CREATE TABLE okfc_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+         CREATE TABLE concepts (id TEXT PRIMARY KEY, type TEXT NOT NULL, title TEXT,
+           description TEXT, resource TEXT, tags TEXT, status TEXT NOT NULL,
+           frontmatter TEXT NOT NULL, body TEXT NOT NULL, body_format TEXT NOT NULL,
+           source_hash TEXT NOT NULL);
+         CREATE TABLE chunks (row_id INTEGER PRIMARY KEY, concept_id TEXT, text TEXT);
+         CREATE TABLE sources (row_id INTEGER PRIMARY KEY, concept_id TEXT, resource TEXT);
+         CREATE TABLE verified (row_id INTEGER PRIMARY KEY, concept_id TEXT, verified_at TEXT);
+         CREATE VIRTUAL TABLE concepts_fts USING fts5(
+           body, content='concepts', content_rowid='rowid', tokenize='trigram');
+         INSERT INTO okfc_meta VALUES ('schema_version', '1');
+         INSERT INTO concepts VALUES
+           ('pub/ok', 'faq', 'Public', NULL, NULL, NULL, 'stable',
+             '{\"tlp\":\"TLP:CLEAR\"}',
+             '公開案内\n:::internal-only\nTOP_SECRET_BLOCK\n:::\n担当 [redacted: REAL_SECRET] です。',
+             'markdown', 'h1'),
+           ('priv/unclassified', 'faq', 'Unclassified', NULL, NULL, NULL, 'stable',
+             '{}', '公開案内 未分類本文', 'markdown', 'h2'),
+           ('priv/conf', 'faq', 'Conf', NULL, NULL, NULL, 'stable',
+             '{\"classification\":\"CONFIDENTIAL\"}', '公開案内 機密本文', 'markdown', 'h3');
+         INSERT INTO concepts_fts(concepts_fts) VALUES ('rebuild');",
+    )
+    .unwrap();
+    drop(db);
+
+    let bundle = Bundle::open(&path).unwrap();
+    let strict = sorane_okfc::ClassificationPolicy::StrictPublic;
+    assert!(
+        bundle
+            .concept_with_policy("priv/unclassified", strict)
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        bundle
+            .concept_with_policy("priv/conf", strict)
+            .unwrap()
+            .is_none()
+    );
+    let pub_doc = bundle
+        .concept_with_policy("pub/ok", strict)
+        .unwrap()
+        .unwrap();
+    assert!(pub_doc.body.contains("公開案内"));
+    assert!(pub_doc.body.contains("[REDACTED]"));
+    assert!(!pub_doc.body.contains("TOP_SECRET_BLOCK"));
+    assert!(!pub_doc.body.contains("REAL_SECRET"));
+
+    let hits = bundle
+        .search(
+            "公開案内",
+            &SearchOptions {
+                classification_policy: strict,
+                ..SearchOptions::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].id, "pub/ok");
+    let snip = hits[0].snippet.as_deref().unwrap_or("");
+    assert!(!snip.contains("TOP_SECRET_BLOCK"));
+    assert!(!snip.contains("REAL_SECRET"));
+}
