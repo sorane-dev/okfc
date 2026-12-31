@@ -168,7 +168,9 @@ pub fn sanitize_public_body(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut internal_len: Option<usize> = None;
     for line in text.split_inclusive('\n') {
-        let trimmed = line.trim_end_matches(['\r', '\n']).trim_start_matches([' ', '\t']);
+        let trimmed = line
+            .trim_end_matches(['\r', '\n'])
+            .trim_start_matches([' ', '\t']);
         if let Some(ilen) = internal_len {
             let colons = trimmed.bytes().take_while(|&b| b == b':').count();
             if colons >= ilen && trimmed[colons..].trim().is_empty() {
@@ -241,7 +243,10 @@ pub struct SearchHit {
 impl Bundle {
     /// Open a schema 1 or 2 OKFC file under `root`, rejecting absolute paths,
     /// parent-directory traversal, and symlinks that escape `root`.
-    pub fn open_confined(root: impl AsRef<Path>, rel_path: impl AsRef<Path>) -> Result<Self, Error> {
+    pub fn open_confined(
+        root: impl AsRef<Path>,
+        rel_path: impl AsRef<Path>,
+    ) -> Result<Self, Error> {
         let rel = rel_path.as_ref();
         if rel.as_os_str().is_empty() || rel.is_absolute() {
             return Err(Error::PathRejected(
@@ -277,7 +282,9 @@ impl Bundle {
         let meta = std::fs::metadata(path)
             .map_err(|e| Error::PathRejected(format!("cannot stat bundle: {e}")))?;
         if !meta.is_file() {
-            return Err(Error::PathRejected("bundle path is not a regular file".into()));
+            return Err(Error::PathRejected(
+                "bundle path is not a regular file".into(),
+            ));
         }
         if meta.len() > MAX_BUNDLE_BYTES {
             return Err(Error::BundleTooLarge {

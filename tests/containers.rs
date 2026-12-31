@@ -240,9 +240,22 @@ fn strict_public_policy_fails_closed_and_scrubs_internal_and_redacted_text() {
 
     let bundle = Bundle::open(&path).unwrap();
     let strict = sorane_okfc::ClassificationPolicy::StrictPublic;
-    assert!(bundle.concept_with_policy("priv/unclassified", strict).unwrap().is_none());
-    assert!(bundle.concept_with_policy("priv/conf", strict).unwrap().is_none());
-    let pub_doc = bundle.concept_with_policy("pub/ok", strict).unwrap().unwrap();
+    assert!(
+        bundle
+            .concept_with_policy("priv/unclassified", strict)
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        bundle
+            .concept_with_policy("priv/conf", strict)
+            .unwrap()
+            .is_none()
+    );
+    let pub_doc = bundle
+        .concept_with_policy("pub/ok", strict)
+        .unwrap()
+        .unwrap();
     assert!(pub_doc.body.contains("公開案内"));
     assert!(pub_doc.body.contains("[REDACTED]"));
     assert!(!pub_doc.body.contains("TOP_SECRET_BLOCK"));
